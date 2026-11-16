@@ -184,6 +184,7 @@ mod tests {
             id: 0,
             calendar_id: 1,
             google_id: gid.into(),
+            google_event_type: None,
             summary: Some(format!("Masterclass {gid}")),
             location: Some(format!("Room {gid}")),
             start_utc: start,
