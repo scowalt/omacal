@@ -18,6 +18,9 @@ export type Hit = {
   allDayDate: string | null;
   /** Where the event is, as stored, whichever field was searched. */
   location: string | null;
+  allDay?: boolean;
+  startDate?: string | null;
+  endDate?: string | null;
 };
 
 /**

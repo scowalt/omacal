@@ -252,7 +252,7 @@ mod tests {
 
     fn meeting(calendar_id: i64, google_id: &str) -> StoredEvent {
         StoredEvent {
-            id: 0, calendar_id, google_id: google_id.into(),
+            id: 0, calendar_id, google_id: google_id.into(), google_event_type: None,
             summary: Some("Weekly sync".into()), location: None,
             start_utc: ms(FIRST), end_utc: ms(FIRST) + HOUR,
             start_tz: "Asia/Kolkata".into(), end_tz: "Asia/Kolkata".into(), is_all_day: false,

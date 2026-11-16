@@ -118,7 +118,7 @@ mod tests {
 
     fn event(google_id: &str) -> StoredEvent {
         StoredEvent {
-            id: 1, calendar_id: 1, google_id: google_id.into(),
+            id: 1, calendar_id: 1, google_id: google_id.into(), google_event_type: None,
             summary: None, location: None, start_utc: 0, end_utc: 0,
             start_tz: "UTC".into(), end_tz: "UTC".into(), is_all_day: false,
             recurrence: None, recurring_event_id: None, original_start_utc: None,
