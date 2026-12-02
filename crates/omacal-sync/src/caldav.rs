@@ -1395,6 +1395,7 @@ mod tests {
             id: 1,
             calendar_id: 1,
             google_id: "dense".into(),
+            google_event_type: None,
             summary: Some("Dense".into()),
             location: None,
             start_utc: start,

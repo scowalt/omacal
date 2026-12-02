@@ -1185,7 +1185,9 @@ mod tests {
         let month = assemble_month_combining(&[a.clone(), b.clone()], 2026, 10, "UTC", crate::settings::WeekStart::Monday, true);
         assert!(month.rows.iter().flat_map(|r| &r.bar_events).all(|e| e.copies.len() == 2));
         assert_eq!(month.rows.iter().map(|r| r.bars.len()).sum::<usize>(), 2);
-        let ribbon = assemble_big_year_combining(&[a, b], 2026, start, "UTC", crate::settings::WeekStart::Monday, true);
+        let ribbon = assemble_big_year_combining(
+            &[a, b], 2026, "UTC", crate::settings::WeekStart::Monday, true, crate::settings::history_window(start, 6),
+        );
         assert_eq!(ribbon.rows.iter().map(|r| r.pills.len()).sum::<usize>(), 1);
         assert_eq!(ribbon.rows.iter().flat_map(|r| &r.pill_events).next().unwrap().copies.len(), 2);
     }
