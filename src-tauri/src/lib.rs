@@ -2410,7 +2410,9 @@ mod tests {
         assert_eq!(write::date_in_zone(start, "Etc/GMT+12"), "2025-12-29");
         assert!(src.end_utc < start, "native intervals do not overlap the ribbon");
         omacal_store::upsert_event(&pool, &src).await.unwrap();
-        let big = get_big_year_impl(&pool, 2026, "Etc/GMT+12", start, settings::WeekStart::Monday).await.unwrap();
+        let big = get_big_year_impl(
+            &pool, 2026, "Etc/GMT+12", settings::WeekStart::Monday, settings::history_window(start, 6), false,
+        ).await.unwrap();
         assert_eq!(big.rows[0].pill_events.len(), 1);
         assert_eq!((big.rows[0].pills[0].start_col, big.rows[0].pills[0].end_col), (0, 0));
         assert_eq!(big.rows[0].pill_events[0].all_day_dates, Some(("2025-12-29".into(), "2025-12-29".into())));
