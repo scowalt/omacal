@@ -259,11 +259,20 @@ test.describe('free is spoken where the name is the text', () => {
 });
 
 test.describe('list view', () => {
-  test('free rows draw the outline and private rows carry the lock', async ({ page }) => {
+  test('free rows are ghosts and private rows carry the lock', async ({ page }) => {
     await page.goto(show('Filmstrip', 'show-as'));
     const r = (title: string) => page.locator('.srow', { hasText: title });
-    expect((await before(r('Focus - free'))).content).toBe('""');
-    expect((await before(r('Busy review'))).content).toBe('none');
+    const look = (l: Locator) => l.evaluate((n) => {
+      const s = getComputedStyle(n);
+      return { ring: s.boxShadow, color: s.color, left: n.querySelector('b')!.getBoundingClientRect().left
+        - n.getBoundingClientRect().left };
+    });
+    const [free, busy] = await Promise.all([look(r('Focus - free')), look(r('Busy review'))]);
+    // A 1px ring on every side in place of the 2px left spine.
+    expect(free.ring).toMatch(/0px 0px 0px 1px inset$/);
+    expect(free.color).not.toBe(busy.color);
+    expect(free.left).toBe(busy.left);
+    expect((await before(r('Focus - free'))).content).toBe('none');
     await expect(r('Doctor - private').locator('.lock')).toBeVisible();
     await expect(r('Busy review').locator('.lock')).toHaveCount(0);
     expect(await r('Busy review').evaluate((n) => getComputedStyle(n).boxShadow)).toMatch(/2px 0px 0px 0px inset/);
