@@ -198,21 +198,20 @@
       transparent
     );
   }
+  /* Free: a ghost, as `EventBlock`'s `.free` draws it. No fill, a thin
+     solid outline in place of the spine, and softer ink. The padding gives
+     back what the outline adds, so the label stays where a busy chip's is.
+     Before `.cl` on purpose: a free span continuing from last week keeps
+     its dashed left edge and squared corners. */
+  .chip.free { --event-fill: transparent; background: transparent;
+               border: 1px solid color-mix(in srgb, var(--cal) 45%, var(--bg));
+               padding: 1px 6px 1px calc(6px + var(--event-spine-width, 2px));
+               color: color-mix(in srgb, var(--cal) 50%, var(--muted)); }
+  .rows.sliding .chip.free {
+    padding-left: calc(6px + var(--event-spine-width, 2px) + max(0px, var(--offscreen) * 100%)); }
   /* Flat edges mark a span continuing beyond this week. */
   .chip.cl { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-style: dashed; }
   .chip.cr { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-  /* Free: the spine as an outline (see `EventBlock`'s `.free`). A border can
-     do here what the block needs a pseudo-element for: `double` is two
-     strokes with the fill showing between them. It needs 3px to have a gap
-     at all, so the bar is 3px and the left padding gives back what that
-     adds over the theme's own spine (`--event-spine-width`, 2px stock, 3px
-     in Daylight), keeping the label where it was. After `.cl` on
-     purpose: a free span continuing from last week keeps its outline, and
-     its squared corners still say it continues. */
-  .chip.free { border-left-style: double; border-left-width: 3px;
-               padding-left: calc(4px + var(--event-spine-width, 2px)); }
-  .rows.sliding .chip.free {
-    padding-left: calc(4px + var(--event-spine-width, 2px) + max(0px, var(--offscreen) * 100%)); }
   /* Private: a trailing lock, centred on the line. The label gives up the
      glyph's width so its ellipsis ends before the lock rather than under it. */
   .chip.private { padding-right: 19px; }

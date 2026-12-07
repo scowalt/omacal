@@ -263,13 +263,18 @@
       transparent
     );
   }
+  /* Free: a ghost, as `AllDayBand`'s chips draw it. No fill, a thin solid
+     outline in place of the spine, softer ink, and the padding giving back
+     what the outline adds so the label does not move. Before `.cl`, so a
+     continuing span keeps its dashed left edge. */
+  .bar.free { --event-fill: transparent; background: transparent;
+              border: 1px solid color-mix(in srgb, var(--cal) 45%, var(--bg));
+              padding: 0 5px 0 calc(5px + var(--event-spine-width, 2px));
+              color: color-mix(in srgb, var(--cal) 50%, var(--muted)); }
   .bar.cl { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-style: dashed; }
   .bar.cr { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-  /* Free and private, as `AllDayBand`'s chips draw them: a 3px `double`
-     spine with what it adds over the theme's spine taken back from the
-     padding, and a trailing lock the label's ellipsis stops short of. */
-  .bar.free { border-left-style: double; border-left-width: 3px;
-              padding-left: calc(3px + var(--event-spine-width, 2px)); }
+  /* Private, as `AllDayBand`'s chips draw it: a trailing lock the label's
+     ellipsis stops short of. */
   .bar.private { padding-right: 16px; }
   .bar .lock { position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
                line-height: 0; opacity: .9; pointer-events: none; }
@@ -321,7 +326,9 @@
   .timed.pending { opacity: .62; outline: 1px dashed var(--cal); outline-offset: -1px; border-radius: 3px; }
   .dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
   /* A timed row has a dot where the other surfaces have a spine, so free is
-     the dot's outline: a ring the same size, in the calendar's colour. */
+     the dot's outline: a ring the same size, in the calendar's colour, with
+     the title in softer ink, as the ghost blocks and bars have. */
+  .timed.free { color: var(--muted); }
   .timed.free .dot { box-shadow: inset 0 0 0 1.5px var(--cal); }
   /* Private: the lock trails the title. The title gets its own box only on
      these rows, so it can shrink and the lock is never the part clipped. */

@@ -1,8 +1,9 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 
-// Show as and visibility in the views (2026-11-05), Fantastical's convention:
-// a free event's colour bar is an outline rather than a solid stripe, and a
-// private (or confidential) event carries a small lock at its top right.
+// Show as and visibility in the views (2026-11-05). A free event is drawn as
+// a ghost (2026-12-07): no fill, a thin solid outline instead of the colour
+// bar, and softer ink. A private (or confidential) event carries a small lock
+// at its top right.
 // Busy and default events must look exactly as they did. The fixtures are
 // `showAsWeek` / `showAsMonth` in fixtures.ts, built for this file alone so
 // no other golden moves.
@@ -10,6 +11,20 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 const show = (c: string, f: string) => `/tests/harness/index.html?c=${c}&f=${f}`;
 
 const block = (page: Page, id: number) => page.locator(`.ev[data-event-id="${id}"]`);
+
+/** A free event's outline and fill against a busy one's. */
+const ghost = (el: Locator) => el.evaluate((n) => {
+  const s = getComputedStyle(n);
+  return { border: [s.borderTopStyle, s.borderRightStyle, s.borderBottomStyle, s.borderLeftStyle,
+                    s.borderTopWidth, s.borderLeftWidth].join(' '),
+           background: s.backgroundColor, color: s.color };
+});
+
+/** Where the label starts, from the element's own left edge. */
+const labelInset = (el: Locator) => el.evaluate((n) => {
+  const s = getComputedStyle(n);
+  return parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft);
+});
 
 /** The pseudo-element's computed style, which no locator can reach. */
 const before = (el: Locator) => el.evaluate((n) => {
@@ -36,14 +51,18 @@ test.describe('week view blocks', () => {
     await expect(busy).toHaveAttribute('aria-label', /^Busy review, [^,]+, Meet$/);
   });
 
-  test('a free event draws its spine as an outline, 3px across', async ({ page }) => {
+  test('a free event is a ghost: outlined, unfilled, softer ink, no spine', async ({ page }) => {
     const free = block(page, 8102);
     await expect(free).toHaveClass(/\bfree\b/);
     await expect(free).not.toHaveClass(/\bprivate\b/);
-    // The outer stroke: the inset shadow thinned to one pixel.
-    expect(await free.evaluate((n) => getComputedStyle(n).boxShadow)).toMatch(/1px 0px 0px 0px inset/);
-    // The inner stroke: a 1px line two pixels in, so the bar spans 3px.
-    expect(await before(free)).toEqual({ content: '""', width: '1px', left: '2px' });
+    const [f, b] = await Promise.all([ghost(free), ghost(block(page, 8101))]);
+    expect(f.border).toBe('solid solid solid solid 1px 1px');
+    expect(b.border).toBe('none none none none 0px 0px');
+    expect(f.background).not.toBe(b.background);
+    expect(f.color).not.toBe(b.color);
+    // The spine's shadow is still there, in a colour that paints nothing.
+    expect(await free.evaluate((n) => getComputedStyle(n).boxShadow)).toMatch(/^rgba\(0, 0, 0, 0\) 2px 0px 0px 0px inset/);
+    expect((await before(free)).content).toBe('none');
     await expect(free.locator('.lock')).toHaveCount(0);
     await expect(free).toHaveAttribute('aria-label', /, free$/);
   });
@@ -84,7 +103,7 @@ test.describe('week view blocks', () => {
     const both = block(page, 8104);
     await expect(both).toHaveClass(/\bfree\b/);
     await expect(both).toHaveClass(/\bprivate\b/);
-    expect((await before(both)).content).toBe('""');
+    expect((await ghost(both)).border).toBe('solid solid solid solid 1px 1px');
     await expect(both.locator('.lock')).toBeVisible();
     await expect(both).toHaveAttribute('aria-label', /, free, private$/);
   });
@@ -101,11 +120,12 @@ test.describe('week view blocks', () => {
     expect(inside((await ev.locator('.lock').boundingBox())!, (await ev.boundingBox())!)).toBe(true);
   });
 
-  test('an unanswered free event keeps its dashed ring and gains the outline', async ({ page }) => {
+  test('an unanswered free event reads as unanswered: dashed ring and its spine', async ({ page }) => {
     const ev = block(page, 8203);
     await expect(ev).toHaveClass(/\bneedsAction\b/);
-    expect(await ev.evaluate((n) => getComputedStyle(n).borderLeftStyle)).toBe('dashed');
-    expect((await before(ev)).content).toBe('""');
+    await expect(ev).toHaveClass(/\bfree\b/);
+    expect((await ghost(ev)).border).toBe('dashed dashed dashed dashed 1px 1px');
+    expect(await ev.evaluate((n) => getComputedStyle(n).boxShadow)).not.toMatch(/^rgba\(0, 0, 0, 0\)/);
   });
 });
 
@@ -149,13 +169,14 @@ test.describe('week view all-day band', () => {
     await expect(c.locator('.lock')).toHaveCount(0);
   });
 
-  test('a free all-day chip draws a double (hollow) spine without moving its label', async ({ page }) => {
+  test('a free all-day chip is a ghost without moving its label', async ({ page }) => {
     const c = chip(page, 'Offsite - free');
     await expect(c).toHaveClass(/\bfree\b/);
-    expect(await c.evaluate((n) => {
-      const s = getComputedStyle(n);
-      return [s.borderLeftStyle, s.borderLeftWidth, s.paddingLeft];
-    })).toEqual(['double', '3px', '6px']);
+    const [f, b] = await Promise.all([ghost(c), ghost(chip(page, 'Conference'))]);
+    expect(f.border).toBe('solid solid solid solid 1px 1px');
+    expect(f.background).toBe('rgba(0, 0, 0, 0)');
+    expect(f.color).not.toBe(b.color);
+    expect(await labelInset(c)).toBe(await labelInset(chip(page, 'Conference')));
   });
 
   test('a private all-day chip carries a trailing lock inside its bounds', async ({ page }) => {
@@ -173,12 +194,14 @@ test.describe('month view', () => {
   const bar = (page: Page, title: string) => page.locator('.bar', { hasText: title });
   const row = (page: Page, title: string) => page.locator('.timed', { hasText: title });
 
-  test('bars: free is double, private has a lock, busy is unchanged', async ({ page }) => {
-    const style = (l: Locator) => l.evaluate((n) => getComputedStyle(n).borderLeftStyle);
-    expect(await style(bar(page, 'Offsite - free'))).toBe('double');
-    expect(await style(bar(page, 'Conference'))).toBe('solid');
+  test('bars: free is a ghost, private has a lock, busy is unchanged', async ({ page }) => {
+    const [f, b] = await Promise.all([ghost(bar(page, 'Offsite - free')), ghost(bar(page, 'Conference'))]);
+    expect(f.border).toBe('solid solid solid solid 1px 1px');
+    expect(f.background).toBe('rgba(0, 0, 0, 0)');
+    expect(b.border).toBe('none none none solid 0px 2px');
+    expect(b.background).not.toBe('rgba(0, 0, 0, 0)');
     expect(await bar(page, 'Conference').evaluate((n) => getComputedStyle(n).paddingLeft)).toBe('6px');
-    expect(await bar(page, 'Offsite - free').evaluate((n) => getComputedStyle(n).paddingLeft)).toBe('5px');
+    expect(await labelInset(bar(page, 'Offsite - free'))).toBe(await labelInset(bar(page, 'Conference')));
     await expect(bar(page, 'Leave - private').locator('.lock')).toBeVisible();
     await expect(bar(page, 'Conference').locator('.lock')).toHaveCount(0);
     await expect(bar(page, 'Offsite - free').locator('.lock')).toHaveCount(0);
@@ -195,6 +218,8 @@ test.describe('month view', () => {
     const free = await dot('Focus - free');
     expect(free.bg).toBe('rgba(0, 0, 0, 0)');
     expect(free.ring).toMatch(/inset/);
+    const ink = (title: string) => row(page, title).evaluate((n) => getComputedStyle(n).color);
+    expect(await ink('Focus - free')).not.toBe(await ink('Busy review'));
     await expect(row(page, 'Busy review').locator('.lock')).toHaveCount(0);
     await expect(row(page, 'Focus - free').locator('.lock')).toHaveCount(0);
     const priv = row(page, 'Doctor - private');
