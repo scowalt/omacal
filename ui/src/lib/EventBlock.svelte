@@ -434,10 +434,9 @@
        otherwise a whole-hour boundary also exposes `.rule`, making hourly
        gaps look heavier than half-hour gaps. */
     --spine: var(--cal);
-    /* The spine's own width, a variable so a free event can thin it to the
-       outline's outer stroke without restating either shadow below. A theme
-       style may widen it (`--event-spine-width`, Daylight's 3px); a free
-       event's outline stays 3px across either way. */
+    /* The spine's own width, a variable so a theme style may widen it
+       (`--event-spine-width`, Daylight's 3px) without restating either
+       shadow below. */
     --spine-width: var(--event-spine-width, 2px);
     box-shadow: inset var(--spine-width) 0 0 0 var(--spine),
                 0 -1px 0 0 var(--bg), 0 1px 0 0 var(--bg);
@@ -495,18 +494,20 @@
   .rs { position: absolute; top: 1px; right: 4px; font-size: 9px;
         font-style: normal; font-weight: 700; opacity: .8; }
 
-  /* Free (Show as: free): the spine drawn as an outline, Fantastical's mark
-     for time you are still available in. The inset shadow above thins to a
-     1px outer stroke, which keeps following the rounded corners, and this
-     1px line is the inner stroke; between them the block's own fill shows,
-     so the bar reads hollow in every state that recolours `--spine`. It
-     spans 3px, a pixel wider than the solid spine: at 2px there is no room
-     for a gap between two strokes. The bar is paint only, so the title does
-     not move. */
-  .ev.free { --spine-width: 1px; }
-  .ev.free::before { content: ''; position: absolute; top: 0; bottom: 0; width: 1px;
-                     left: 2px; background: var(--spine); pointer-events: none; }
-  .ev.copies-open::before { display: none; }
+  /* Free (Show as: free): a ghost of the block, time you are still
+     available in (2026-12-07, option A of four prototypes). No fill and no
+     spine, a thin solid outline in the calendar's colour and softer ink, so
+     it reads as open time beside the filled busy blocks. The hollow spine it
+     replaced differed from busy by one pixel and could not be told apart.
+     Solid on all four sides, so it stays distinct from an unanswered
+     invitation's dashed ring and spine; `.needsAction` and `.declined`
+     below override it when both apply. The padding gives back the border's
+     pixel so the title does not move. */
+  .ev.free { --event-fill: var(--bg); background-color: var(--bg); --spine: transparent;
+             border: 1px solid color-mix(in srgb, var(--cal) 45%, var(--bg));
+             padding: 1px 7px;
+             color: color-mix(in srgb, var(--cal) 50%, var(--muted)); }
+  .ev.free > b { font-weight: 500; }
 
   /* Private or confidential: a lock in the top-right corner, in the block's
      ink, centred on the title's first line (2px padding + half of the 15px
