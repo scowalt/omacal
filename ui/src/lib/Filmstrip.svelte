@@ -329,12 +329,13 @@
           color: var(--text); border-radius: var(--event-chip-radius, 4px);
           padding: 4px 8px 4px 10px; }
   .srow.keyboard { outline: 2px solid var(--accent); outline-offset: 1px; }
-  /* Free: the spine as an outline, as on the grid (`EventBlock`'s `.free`):
-     the shadow thins to the outer stroke and this line is the inner one,
-     3px across. The row has no fill, so the gap is the page. */
-  .srow.free { box-shadow: inset 1px 0 0 0 var(--cal); }
-  .srow.free::before { content: ''; position: absolute; top: 0; bottom: 0; width: 1px;
-                       left: 2px; background: var(--cal); pointer-events: none; }
+  /* Free: a ghost, as on the grid (`EventBlock`'s `.free`). A thin outline
+     in the calendar's colour in place of the spine, and softer ink. The
+     outline is the same inset shadow, widened to a 1px ring, so it follows
+     the radius and nothing on the row moves. */
+  .srow.free { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cal) 45%, var(--bg));
+               color: color-mix(in srgb, var(--cal) 50%, var(--muted)); }
+  .srow.free b { font-weight: 400; }
   /* The grid's mark, in the list: same dotted strike, same meaning (see
      `EventBlock`'s `.nobodycoming`). */
   .srow.nobodycoming b { text-decoration: line-through; text-decoration-style: dotted; }
