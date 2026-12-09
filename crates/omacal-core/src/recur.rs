@@ -276,6 +276,26 @@ pub fn expand(
     Ok(Expansion { intervals, truncated: result.limited })
 }
 
+/// How many occurrences the series' `RRULE` generates before `before_ms`,
+/// generating at most `limit`: the part of a `COUNT` used up by then.
+///
+/// `EXDATE` and `RDATE` lines are left out, because RFC 5545 counts `COUNT`
+/// over the rule's own instances, before any are excluded or added. A deleted
+/// occurrence still used up its place in the count.
+pub fn rule_occurrences_before(series: &Series, before_ms: i64, limit: u16) -> Result<usize, RecurError> {
+    let rules: Vec<String> = series
+        .recurrence
+        .iter()
+        .filter(|line| line.trim_start().get(..5).is_some_and(|p| p.eq_ignore_ascii_case("RRULE")))
+        .cloned()
+        .collect();
+    let rule_only = Series { recurrence: &rules, ..series.clone() };
+    // One millisecond early so a zero-length first occurrence, which ends at
+    // `dtstart_ms`, still overlaps the window.
+    let out = expand(&rule_only, series.dtstart_ms.saturating_sub(1), before_ms, limit)?;
+    Ok(out.intervals.iter().filter(|i| i.start_ms < before_ms).count())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,6 +461,23 @@ mod tests {
         let out = expand(&s, 1_769_904_000_000, 1_788_220_800_000, 50).unwrap().intervals;
         let starts: Vec<i64> = out.iter().map(|i| i.start_ms).collect();
         assert_eq!(starts, vec![1_776_240_000_000, 1_787_126_400_000]);
+    }
+
+    #[test]
+    fn occurrences_before_count_the_rule_and_ignore_exdates() {
+        let s = Series {
+            dtstart_ms: MON_0900_SOFIA, dtstart_tz: "Europe/Sofia",
+            duration_ms: HOUR, is_all_day: false,
+            // The second Monday was deleted; it still used up its place.
+            recurrence: &weekly(&["RRULE:FREQ=WEEKLY;COUNT=10", "EXDATE:20260810T060000Z"]),
+        };
+        assert_eq!(rule_occurrences_before(&s, MON_0900_SOFIA, 10).unwrap(), 0);
+        assert_eq!(rule_occurrences_before(&s, MON_0900_SOFIA + 7 * DAY, 10).unwrap(), 1);
+        assert_eq!(rule_occurrences_before(&s, MON_0900_SOFIA + 21 * DAY, 10).unwrap(), 3);
+        assert_eq!(rule_occurrences_before(&s, MON_0900_SOFIA + 100 * DAY, 10).unwrap(), 10);
+
+        let instant = Series { duration_ms: 0, ..s };
+        assert_eq!(rule_occurrences_before(&instant, MON_0900_SOFIA + 7 * DAY, 10).unwrap(), 1);
     }
 
     #[test]

@@ -1319,13 +1319,56 @@ pub(crate) const SAVED_NOT_STORED: &str =
 pub(crate) const MEET_ONLY_ON_GOOGLE: &str = "Google Meet can only be added to a Google calendar";
 
 /// A "this and following" split refused because the series ends after a set
-/// number of times: the rest would need the original's count minus what the
-/// first half used, a number only a full expansion knows. Shared by the
-/// Google and CalDAV splits so both refuse in the same words. Raised by
-/// `bail!` before either write; allowlisted in `errors.rs`.
+/// number of times and [`rest_of_series`] could not work out what is left of
+/// the count. Shared by the Google and CalDAV splits so both refuse in the same
+/// words. Raised by `bail!` before either write; allowlisted in `errors.rs`.
 pub(crate) const SPLIT_REFUSES_COUNT: &str =
     "OmaCal cannot split a series that ends after a set number of times — \
      edit all events instead";
+
+/// The `recurrence` lines the rest of a split series carries when Repeat was
+/// left alone: `lines` as they are, except that a rule ending after `COUNT`
+/// gets the original count less the occurrences its rule generated before
+/// `split_at_ms`. Carrying `COUNT` across unchanged would run the series on by
+/// the length of the first half; dropping it would run it forever.
+///
+/// `master` supplies the series' start, zone and duration for the expansion.
+/// Refuses with [`SPLIT_REFUSES_COUNT`] when the rule cannot be expanded or
+/// has nothing left at `split_at_ms`.
+pub(crate) fn rest_of_series(
+    lines: &[String],
+    master: &omacal_store::StoredEvent,
+    split_at_ms: i64,
+) -> anyhow::Result<Vec<String>> {
+    let series = omacal_core::Series {
+        dtstart_ms: master.start_utc,
+        dtstart_tz: &master.start_tz,
+        duration_ms: (master.end_utc - master.start_utc).max(0),
+        is_all_day: master.is_all_day,
+        recurrence: lines,
+    };
+    lines
+        .iter()
+        .map(|line| {
+            if !crate::write::is_rrule(line) || !crate::write::has_count(line) {
+                return Ok(line.clone());
+            }
+            let count = crate::write::count_of(line)
+                .and_then(|c| u16::try_from(c).ok())
+                .ok_or_else(|| anyhow::anyhow!(SPLIT_REFUSES_COUNT))?;
+            let used = omacal_core::recur::rule_occurrences_before(&series, split_at_ms, count)
+                .map_err(|e| {
+                    tracing::warn!(%e, "could not count a series' occurrences for a split");
+                    anyhow::anyhow!(SPLIT_REFUSES_COUNT)
+                })?;
+            let left = usize::from(count).saturating_sub(used);
+            if left == 0 {
+                anyhow::bail!(SPLIT_REFUSES_COUNT);
+            }
+            Ok(crate::write::with_count(line, left as u32))
+        })
+        .collect()
+}
 
 /// A split refused because later occurrences were changed on their own and
 /// would be lost; the count follows. Shared by both splits; a prefix in
@@ -2165,7 +2208,8 @@ async fn update_via_client(
     // Placed before the master GET rather than after it, so a no-op costs no
     // request at all: it also short-circuits the two arms below that would
     // have fetched the master only to discover the same emptiness at the PATCH
-    // guard. The refusals inside `split_series` (`COUNT`, stranded exceptions)
+    // guard. The refusals inside `split_series` (stranded exceptions, an
+    // uncountable `COUNT`)
     // are skipped along with them, which is right — there is nothing to tell
     // the user about a split that was never going to change anything.
     if scope == "following"
@@ -2408,15 +2452,9 @@ async fn update_via_client(
 /// start, by contrast, is wherever the user put it. The caller separates the
 /// two; see [`update_via_client`].
 ///
-/// # Two shapes this refuses rather than guesses at
-///
-/// A rule ending in `COUNT` cannot be split by rewriting text. The original
-/// converts to an `UNTIL` (see [`crate::write::truncated_rule`]), but the tail
-/// would need `COUNT` minus however many occurrences the first half consumed —
-/// a number only a full expansion of the rule knows, and one that an
-/// off-by-one in either direction turns into a meeting the user never
-/// scheduled or one that quietly disappears. Carrying `COUNT` across unchanged
-/// is the same bug with a bigger number. It stops and says so.
+/// A rule ending in `COUNT` splits too: the original converts to an `UNTIL`
+/// (see [`crate::write::truncated_rule`]) and the tail gets what is left of
+/// the count (see [`rest_of_series`]).
 ///
 /// The `412` from a concurrent edit is not retried, unlike every other write
 /// here. The master was read moments earlier, so a `412` means somebody
@@ -2449,9 +2487,11 @@ async fn split_series(
     // Every rule line, not just the first: two `RRULE`s in one `recurrence` is
     // not valid iCalendar and Google does not emit it, but checking one and
     // truncating both is the shape a real bug hides in.
-    if rules.iter().any(|r| crate::write::has_count(r)) {
-        anyhow::bail!(SPLIT_REFUSES_COUNT);
-    }
+    // Only an untouched Repeat carries the series' own rule, and so its count.
+    let rest = match &after.recurrence {
+        None => Some(rest_of_series(&lines, master_row, split_at_ms)?),
+        Some(_) => None,
+    };
 
     // Occurrences in the tail that somebody has already changed on their own.
     //
@@ -2510,8 +2550,9 @@ async fn split_series(
     }
 
     match &after.recurrence {
-        // Repeat untouched: the tail repeats exactly as the series did.
-        None => body["recurrence"] = serde_json::json!(lines),
+        // Repeat untouched: the tail repeats as the series did, for what is
+        // left of it.
+        None => body["recurrence"] = serde_json::json!(rest),
         // Repeat set to Never: what is left of the series is one event.
         Some(None) => {}
         // A rule the user chose replaces the `RRULE` line only. The rest
@@ -3053,10 +3094,8 @@ async fn delete_via_client(
 /// **It is not [`split_series`] minus the insert.** Two of that function's rules
 /// invert here, and reusing it would have carried both across:
 ///
-/// * A rule ending in `COUNT` is **fine to truncate and is not refused.** The
-///   split refuses it because the *tail* would need `COUNT` less however many
-///   occurrences the first half consumed, which only a full expansion knows.
-///   There is no tail. [`crate::write::truncated_rule`] drops `COUNT` and adds
+/// * A rule ending in `COUNT` is **fine to truncate.** There is no tail to
+///   give the rest of the count to. [`crate::write::truncated_rule`] drops `COUNT` and adds
 ///   `UNTIL`, which is the complete and correct answer for a series that now
 ///   ends on a date.
 /// * Materialised exceptions in the tail are **not refused either**, and that
@@ -8990,29 +9029,47 @@ mod tests {
         );
     }
 
-    /// `COUNT` and `UNTIL` are mutually exclusive, so the original converts
-    /// cleanly — but the *tail* would need `COUNT` less however many
-    /// occurrences the first half consumed, and only a full expansion of the
-    /// rule knows that number. Guessing it wrong in one direction schedules a
-    /// meeting nobody asked for and in the other quietly drops one; carrying
-    /// `COUNT` across unchanged does the first, every time, by the width of
-    /// the whole first half.
-    ///
-    /// So it stops, and it stops *before either write* — the strong part of
-    /// the claim. Refusing after the create would leave exactly the duplicate
-    /// this whole design is arranged to avoid.
+    /// A series that ends after a set number of times splits into two that
+    /// end together. `OCCURRENCE` is the third of ten, so the tail repeats the
+    /// remaining eight times and the original converts its `COUNT` to an
+    /// `UNTIL` just before the split. Carrying `COUNT=10` across would add two
+    /// meetings nobody scheduled; dropping it would repeat forever.
     #[tokio::test]
-    async fn a_series_that_ends_after_a_set_number_of_times_is_refused_before_any_write() {
+    async fn a_series_that_ends_after_a_set_number_of_times_splits_with_what_is_left() {
         let mut ev = weekly_master("RRULE:FREQ=WEEKLY;COUNT=10");
-        let (pool, id) = seeded_pool_on_cal(&mut ev, "UTC").await;
+        let (pool, _) = seeded_pool_on_cal(&mut ev, "UTC").await;
 
         let server = wiremock::MockServer::start().await;
         mount_master(&server, &["RRULE:FREQ=WEEKLY;COUNT=10"]).await;
-        // Neither write is mounted: one arriving is a bare 404, which fails
-        // the assertions below rather than passing quietly.
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/calendars/cal%40x.com/events"))
+            .and(wiremock::matchers::body_partial_json(serde_json::json!({
+                "recurrence": ["RRULE:FREQ=WEEKLY;COUNT=8"],
+            })))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(wire_new_series(OCCURRENCE)),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("PATCH"))
+            .and(wiremock::matchers::path("/calendars/cal%40x.com/events/master1"))
+            .and(wiremock::matchers::body_json(serde_json::json!({
+                "recurrence": [UNTIL_BEFORE_OCCURRENCE],
+            })))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "master1", "status": "confirmed", "etag": "\"m2\"",
+                "summary": "Standup",
+                "recurrence": [UNTIL_BEFORE_OCCURRENCE],
+                "start": {"dateTime": omacal_sync::to_rfc3339(DTSTART)},
+                "end":   {"dateTime": omacal_sync::to_rfc3339(DTSTART + HOUR)}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
 
         let client = omacal_google::CalendarClient::new(server.uri(), "tok");
-        let err = update_via_client(
+        update_via_client(
             &pool,
             "following",
             OCCURRENCE,
@@ -9024,28 +9081,7 @@ mod tests {
             &client,
         )
         .await
-        .unwrap_err();
-
-        // What was *sent* is asserted before what was said, and the order is
-        // for the diagnostic rather than the logic. Move the refusal below the
-        // create and the unmounted POST answers 404, so the error becomes a
-        // transport failure: asserting the message first reports `http error:
-        // 404 Not Found`, which reads like a network fault instead of the
-        // design violation it is.
-        let sent = requests(&server).await;
-        assert!(
-            sent.iter().all(|r| matches!(r.method.as_str(), "GET")),
-            "a refusal still wrote something — the check must run before either write: {:?}",
-            methods_and_paths(&sent)
-        );
-        assert!(err.to_string().contains("set number of times"), "got: {err}");
-        assert_eq!(
-            crate::errors::user_facing(&err),
-            "OmaCal cannot split a series that ends after a set number of times — \
-             edit all events instead"
-        );
-        let (row, _, _) = omacal_store::event_by_id(&pool, id).await.unwrap().unwrap();
-        assert_eq!(row.recurrence.as_deref(), Some("RRULE:FREQ=WEEKLY;COUNT=10"));
+        .unwrap();
     }
 
     /// One occurrence of `master1` changed on its own: a separate Google event
@@ -9119,8 +9155,7 @@ mod tests {
         .await
         .unwrap_err();
 
-        // Asserted before the message, for the same diagnostic reason as the
-        // `COUNT` refusal above: with the check below the create, the unmounted
+        // Asserted before the message, for the diagnostic's sake: with the check below the create, the unmounted
         // POST 404s and the message assertion would report a transport error
         // rather than naming the write that should never have happened.
         let sent = requests(&server).await;
@@ -10485,13 +10520,9 @@ mod tests {
     /// one occurrence onwards, and this is where this scope parts company with
     /// the split it otherwise resembles.
     ///
-    /// `split_series` refuses `COUNT` because the *tail* it creates would need
-    /// `COUNT` less however many occurrences the first half consumed — a number
-    /// only a full expansion knows. There is no tail here. `truncated_rule`
-    /// drops `COUNT` and adds `UNTIL`, which is the whole and correct answer for
-    /// a series that now ends on a date; reusing the split's refusal would have
-    /// turned an ordinary delete into "edit all events instead", which deletes
-    /// the occurrences the user asked to keep.
+    /// `split_series` re-counts `COUNT` for the *tail* it creates. There is no
+    /// tail here. `truncated_rule` drops `COUNT` and adds `UNTIL`, which is the
+    /// whole and correct answer for a series that now ends on a date.
     #[tokio::test]
     async fn deleting_following_from_a_count_series_truncates_rather_than_refusing() {
         let mut ev = weekly_master("RRULE:FREQ=WEEKLY;COUNT=10");
