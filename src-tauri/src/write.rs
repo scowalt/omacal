@@ -1111,14 +1111,38 @@ pub(crate) fn is_rrule(line: &str) -> bool {
 }
 
 /// Whether `rule` ends after a fixed number of occurrences rather than on a
-/// date. Splitting one of these correctly means working out how many
-/// occurrences the first half consumed, which `events::split_series` refuses
-/// to guess at — see its doc comment.
+/// date. Splitting one gives the rest of the series what is left of the count;
+/// see [`crate::events::rest_of_series`].
 pub(crate) fn has_count(rule: &str) -> bool {
     let parts = rule.split_once(':').map_or(rule, |(_, p)| p);
     parts
         .split(';')
         .any(|part| part.split('=').next().unwrap_or_default().eq_ignore_ascii_case("COUNT"))
+}
+
+/// The `COUNT` of `rule`, when it has one that parses.
+pub(crate) fn count_of(rule: &str) -> Option<u32> {
+    let parts = rule.split_once(':').map_or(rule, |(_, p)| p);
+    parts.split(';').find_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        key.eq_ignore_ascii_case("COUNT").then(|| value.trim().parse().ok()).flatten()
+    })
+}
+
+/// `rule` with its `COUNT` replaced by `count`, every other part as it was.
+pub(crate) fn with_count(rule: &str, count: u32) -> String {
+    let (prefix, parts) = match rule.split_once(':') {
+        Some((name, parts)) => (format!("{name}:"), parts),
+        None => (String::new(), rule),
+    };
+    let parts: Vec<String> = parts
+        .split(';')
+        .map(|part| match part.split_once('=') {
+            Some((key, _)) if key.eq_ignore_ascii_case("COUNT") => format!("{key}={count}"),
+            _ => part.to_string(),
+        })
+        .collect();
+    format!("{prefix}{}", parts.join(";"))
 }
 
 /// Which Repeat option represents `rule` completely. Kept as a small wrapper
@@ -1967,6 +1991,9 @@ mod tests {
 
     #[test]
     fn a_count_rule_is_told_from_a_dated_one() {
+        assert_eq!(count_of("RRULE:FREQ=DAILY;count=10;BYDAY=MO"), Some(10));
+        assert_eq!(count_of("RRULE:FREQ=DAILY"), None);
+        assert_eq!(with_count("RRULE:FREQ=WEEKLY;COUNT=10;BYDAY=MO", 7), "RRULE:FREQ=WEEKLY;COUNT=7;BYDAY=MO");
         assert!(has_count("RRULE:FREQ=DAILY;COUNT=10"));
         assert!(has_count("RRULE:FREQ=DAILY;count=10"));
         assert!(!has_count("RRULE:FREQ=DAILY"));
