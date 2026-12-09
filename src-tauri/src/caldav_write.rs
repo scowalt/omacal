@@ -476,14 +476,20 @@ pub(crate) async fn update(
                 // whole series; recurse as an "all" edit.
                 return Box::pin(update(state, id, "all", occurrence_start_ms, fields)).await;
             }
-            // The Google split's two refusals, in its words and before
-            // anything is sent. A counted rule cannot be carried: the rest
-            // would need what is left of the count, and dropping it made the
-            // rest repeat forever. And later occurrences changed on their own
-            // live under this master, so shortening it takes them away.
-            if master.recurrence.as_deref().is_some_and(|r| r.lines().any(crate::write::has_count)) {
-                anyhow::bail!(crate::events::SPLIT_REFUSES_COUNT);
-            }
+            // An untouched Repeat carries what is left of a counted rule,
+            // as the Google split does; dropping the count made the rest
+            // repeat forever.
+            let recurrence = match &fields.recurrence {
+                None => crate::events::rest_of_series(
+                    &recurrence_for(&None, Some(&master)),
+                    &master,
+                    split_at_ms,
+                )?,
+                chosen => recurrence_for(chosen, Some(&master)),
+            };
+            // The Google split's refusal, in its words and before anything is
+            // sent: later occurrences changed on their own live under this
+            // master, so shortening it takes them away.
             let stranded = omacal_store::exceptions_from(
                 &state.pool,
                 master.calendar_id,
@@ -513,7 +519,7 @@ pub(crate) async fn update(
                 description: fields.description,
                 start,
                 end,
-                recurrence: recurrence_for(&fields.recurrence, Some(&master)),
+                recurrence,
                 recurrence_id: None,
                 // Untouched reminders are the ones the dialog showed: the
                 // clicked occurrence's, which a moved one may have of its own.
@@ -1277,21 +1283,27 @@ mod tests {
             assert_eq!(put_paths(&server).await.len(), 2, "the tail landed, which is why it says so");
         }
 
-        /// A series that ends after a set number of times is refused before
-        /// anything is sent, as a Google one is: the tail's count would have to
-        /// be what is left of the original's, a number only a full expansion
-        /// knows. Dropping it, as this once did, made the rest repeat forever.
+        /// A series that ends after a set number of times splits into two that
+        /// end together: split at the third of ten, the rest repeats eight
+        /// times and the original ends before the split. Dropping the count, as
+        /// this once did, made the rest repeat forever.
         #[tokio::test]
-        async fn a_series_that_ends_after_a_count_is_not_split() {
+        async fn a_series_that_ends_after_a_count_splits_with_what_is_left() {
             let server = MockServer::start().await;
             accepting(&server).await;
             let (state, ids) = seeded(&server, "split-count@x.test", &plain("RRULE:FREQ=WEEKLY;COUNT=10")).await;
 
-            for recurrence in [None, Some(Some("RRULE:FREQ=WEEKLY".to_string()))] {
-                let err = split_third(&state, &ids, recurrence).await.unwrap_err();
-                assert_eq!(crate::errors::user_facing(&err), crate::events::SPLIT_REFUSES_COUNT);
-            }
-            assert!(server.received_requests().await.unwrap().is_empty(), "nothing sent at all");
+            let _ = split_third(&state, &ids, None).await;
+
+            let puts: Vec<(String, String)> = server.received_requests().await.unwrap().into_iter()
+                .filter(|r| r.method.as_str() == "PUT")
+                .map(|r| (r.url.path().to_string(), String::from_utf8(r.body).unwrap()))
+                .collect();
+            let tail = &puts.iter().find(|(p, _)| p != "/cal/series-1.ics").expect("the rest was written").1;
+            assert_eq!(lines_starting(tail, "RRULE"), vec!["RRULE:FREQ=WEEKLY;COUNT=8"], "the tail:\n{tail}");
+            let original = &puts.iter().find(|(p, _)| p == "/cal/series-1.ics").expect("the original was shortened").1;
+            let rule = lines_starting(original, "RRULE");
+            assert!(rule.len() == 1 && rule[0].contains("UNTIL=") && !rule[0].contains("COUNT"), "the original:\n{original}");
         }
 
         /// The user's own "ends after N" on the rest of a series is theirs to
